@@ -336,10 +336,7 @@ All backend routes are prefixed with `/api/v2`.
 
 **CAT304 — Group 3 | Universiti Sains Malaysia**
 
-| Name | Role |
-|---|---|
-| Nitiyah Selvan | Developer |
-| *(Add team members)* | *(Add roles)* |
+
 
 ---
 
