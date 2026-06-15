@@ -336,6 +336,11 @@ All backend routes are prefixed with `/api/v2`.
 
 **CAT304 — Group 3 | Universiti Sains Malaysia**
 
+<img width="1897" height="881" alt="image" src="https://github.com/user-attachments/assets/27e500aa-f376-41e6-839d-07db2b4b9a8b" />
+<img width="1917" height="882" alt="image" src="https://github.com/user-attachments/assets/0ad71e57-2384-46e0-9b6c-fa96fef7a013" />
+<img width="1900" height="871" alt="image" src="https://github.com/user-attachments/assets/bcc95ac3-83bd-4c4a-a439-d6d762b37497" />
+<img width="1890" height="877" alt="image" src="https://github.com/user-attachments/assets/01661fad-9a59-4453-810e-5f1920932910" />
+
 
 
 ---
