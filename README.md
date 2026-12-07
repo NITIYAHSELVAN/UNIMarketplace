@@ -38,7 +38,6 @@ Built as part of the **CAT304 Software Project Management** course at **Universi
 | Redux + Redux Toolkit | State management |
 | React Router v6 | Client-side routing |
 | Axios | HTTP requests |
-| Stripe.js | Payment processing |
 | Socket.IO Client | Real-time messaging |
 | TailwindCSS | Styling |
 | React Toastify | Notifications |
@@ -53,7 +52,6 @@ Built as part of the **CAT304 Software Project Management** course at **Universi
 | Bcrypt | Password hashing |
 | Cloudinary | Image storage |
 | Nodemailer | Email service |
-| Stripe | Payment gateway |
 | Cookie-Parser | Cookie handling |
 
 ### Socket Server
@@ -71,7 +69,8 @@ Built as part of the **CAT304 Software Project Management** course at **Universi
 - View & update profile, manage addresses
 - Browse products by category, search, and filter
 - Add items to cart and wishlist
-- Checkout with Stripe payment integration
+- Pay each seller by scanning their QR code (DuitNow / e-wallet / bank) and upload the receipt
+- Re-upload a receipt from the order page if the seller rejects it
 - Track orders in real-time
 - Real-time inbox / messaging with sellers
 
@@ -80,6 +79,8 @@ Built as part of the **CAT304 Software Project Management** course at **Universi
 - List products with images (via Cloudinary)
 - Create time-limited events / flash sales with countdown
 - Generate coupon codes
+- Upload a payment QR code (Dashboard → Payment QR)
+- Check each buyer's receipt and confirm or reject the payment before shipping
 - Manage all orders and handle refunds
 - Withdraw earnings
 - Real-time messaging with buyers
@@ -175,8 +176,7 @@ Make sure you have the following installed:
 - [Node.js](https://nodejs.org/) v18+
 - [npm](https://www.npmjs.com/) v8+
 - A [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) account (or local MongoDB)
-- A [Cloudinary](https://cloudinary.com/) account
-- A [Stripe](https://stripe.com/) account
+- A [Cloudinary](https://cloudinary.com/) account (stores product images, QR codes and receipts)
 
 ---
 
@@ -231,8 +231,11 @@ CLOUDINARY_NAME=your_cloudinary_name
 CLOUDINARY_API_KEY=your_cloudinary_api_key
 CLOUDINARY_API_SECRET=your_cloudinary_api_secret
 
-STRIPE_API_KEY=pk_test_your_stripe_public_key
-STRIPE_SECRET_KEY=sk_test_your_stripe_secret_key
+# Deployment (optional locally)
+# Address of the website, used for CORS and activation-email links
+CLIENT_URL=http://localhost:3000
+# Set to false only when testing a server over plain HTTP
+COOKIE_SECURE=true
 ```
 
 #### Socket Server — `socket/.env`
@@ -282,7 +285,6 @@ All backend routes are prefixed with `/api/v2`.
 | Products | `/api/v2/product` |
 | Events | `/api/v2/event` |
 | Orders | `/api/v2/order` |
-| Payments | `/api/v2/payment` |
 | Coupons | `/api/v2/coupon` |
 | Conversations | `/api/v2/conversation` |
 | Messages | `/api/v2/message` |

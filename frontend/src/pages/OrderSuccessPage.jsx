@@ -27,8 +27,12 @@ const Success = () => {
     <div>
       <Lottie options={defaultOptions} width={300} height={300} />
       <h5 className="text-center mb-14 text-[25px] text-[#000000a1]">
-        Your order is successful 😍
+        Your order has been placed 😍
       </h5>
+      <p className="text-center text-[16px] text-[#000000a1] px-4">
+        The seller will check your payment receipt and confirm the order.
+        You can follow it, or upload a receipt later, in Profile → Orders.
+      </p>
       <br />
       <br />
     </div>

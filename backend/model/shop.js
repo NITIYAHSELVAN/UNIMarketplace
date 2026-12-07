@@ -49,6 +49,16 @@ const shopSchema = new mongoose.Schema({
   withdrawMethod: {
     type: Object,
   },
+  // QR code buyers scan to pay this shop directly (DuitNow / e-wallet / bank)
+  paymentQr: {
+    public_id: String,
+    url: String,
+  },
+  // short instructions shown under the QR, e.g. account name or bank
+  paymentNote: {
+    type: String,
+    maxLength: 300,
+  },
   availableBalance: {
     type: Number,
     default: 0,
@@ -83,7 +93,7 @@ const shopSchema = new mongoose.Schema({
 // Hash password
 shopSchema.pre("save", async function (next) {
   if (!this.isModified("password")) {
-    next();
+    return next();
   }
   this.password = await bcrypt.hash(this.password, 10);
 });

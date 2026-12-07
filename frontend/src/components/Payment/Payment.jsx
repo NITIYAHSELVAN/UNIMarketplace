@@ -1,436 +1,310 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import styles from "../../styles/styles";
-import { useEffect } from "react";
-import {
-  CardNumberElement,
-  CardCvcElement,
-  CardExpiryElement,
-  useStripe,
-  useElements,
-} from "@stripe/react-stripe-js";
-import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
-import { useSelector } from "react-redux";
 import axios from "axios";
-import { server } from "../../server";
 import { toast } from "react-toastify";
-import { RxCross1 } from "react-icons/rx";
+import styles from "../../styles/styles";
+import { server } from "../../server";
+import {
+  readFileAsDataURL,
+  RECEIPT_TYPES,
+  MAX_UPLOAD_MB,
+} from "./paymentUtils";
 
+const PROCESSING_FEE_RATE = 0.1; // same as checkout and the server
+const round2 = (n) => Math.round(n * 100) / 100;
+
+// QR payment: the buyer pays each seller by scanning their QR code, then
+// uploads the receipt. Each seller confirms the payment on their side.
 const Payment = () => {
-  const [orderData, setOrderData] = useState([]);
-  const [open, setOpen] = useState(false);
-  const { user } = useSelector((state) => state.user);
   const navigate = useNavigate();
-  const stripe = useStripe();
-  const elements = useElements();
+  const [orderData, setOrderData] = useState(null);
+  const [shops, setShops] = useState({}); // shopId -> shop info
+  const [receipts, setReceipts] = useState({}); // shopId -> data URL
+  const [receiptNames, setReceiptNames] = useState({});
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    const orderData = JSON.parse(localStorage.getItem("latestOrder"));
-    setOrderData(orderData);
+    try {
+      setOrderData(JSON.parse(localStorage.getItem("latestOrder")));
+    } catch {
+      setOrderData(null);
+    }
   }, []);
 
-  const createOrder = (data, actions) => {
-    return actions.order
-      .create({
-        purchase_units: [
-          {
-            description: "UniMarketPlace",
-            amount: {
-              currency_code: "MYR",
-              value: orderData?.totalPrice,
-            },
-          },
-        ],
-        // not needed if a shipping address is actually needed
-        application_context: {
-          shipping_preference: "NO_SHIPPING",
-        },
-      })
-      .then((orderID) => {
-        return orderID;
-      });
-  };
-
-  const order = {
-    cart: orderData?.cart,
-    shippingAddress: orderData?.shippingAddress,
-    user: user && user,
-    totalPrice: orderData?.totalPrice,
-  };
-
-  const onApprove = async (data, actions) => {
-    return actions.order.capture().then(function (details) {
-      const { payer } = details;
-
-      let paymentInfo = payer;
-
-      if (paymentInfo !== undefined) {
-        paypalPaymentHandler(paymentInfo);
-      }
-    });
-  };
-
-  const paypalPaymentHandler = async (paymentInfo) => {
-    const config = {
-      headers: {
-        "Content-Type": "application/json",
-      },
-    };
-
-    order.paymentInfo = {
-      id: paymentInfo.payer_id,
-      status: "succeeded",
-      type: "Paypal",
-    };
-
-    await axios
-      .post(`${server}/order/create-order`, order, config)
-      .then((res) => {
-        setOpen(false);
-        navigate("/order/success");
-        toast.success("Order successful!");
-        localStorage.setItem("cartItems", JSON.stringify([]));
-        localStorage.setItem("latestOrder", JSON.stringify([]));
-        window.location.reload();
-      });
-  };
-
-  const paymentData = {
-    amount: Math.round(orderData?.totalPrice * 100),
-  };
-
-  const paymentHandler = async (e) => {
-    e.preventDefault();
-    try {
-      const config = {
-        headers: {
-          "Content-Type": "application/json",
-        },
-      };
-
-      const { data } = await axios.post(
-        `${server}/payment/process`,
-        paymentData,
-        config
+  // group the cart by seller and work out what to pay each one
+  const groups = useMemo(() => {
+    const cart = Array.isArray(orderData?.cart) ? orderData.cart : [];
+    const coupon = orderData?.coupon;
+    const map = new Map();
+    for (const item of cart) {
+      if (!map.has(item.shopId)) map.set(item.shopId, []);
+      map.get(item.shopId).push(item);
+    }
+    return [...map.entries()].map(([shopId, items]) => {
+      const subTotal = round2(
+        items.reduce((acc, i) => acc + i.qty * i.discountPrice, 0)
       );
+      const fee = round2(subTotal * PROCESSING_FEE_RATE);
+      const discount =
+        coupon && coupon.shopId === shopId
+          ? round2((subTotal * coupon.value) / 100)
+          : 0;
+      return {
+        shopId,
+        items,
+        subTotal,
+        fee,
+        discount,
+        total: round2(subTotal + fee - discount),
+      };
+    });
+  }, [orderData]);
 
-      const client_secret = data.client_secret;
+  useEffect(() => {
+    groups.forEach(({ shopId }) => {
+      axios
+        .get(`${server}/shop/get-shop-info/${shopId}`)
+        .then(({ data }) =>
+          setShops((prev) => ({ ...prev, [shopId]: data.shop }))
+        )
+        .catch(() =>
+          setShops((prev) => ({ ...prev, [shopId]: { missing: true } }))
+        );
+    });
+  }, [groups]);
 
-      if (!stripe || !elements) return;
-      const result = await stripe.confirmCardPayment(client_secret, {
-        payment_method: {
-          card: elements.getElement(CardNumberElement),
-        },
-      });
+  const grandTotal = round2(groups.reduce((acc, g) => acc + g.total, 0));
+  const shopsMissingQr = groups.filter(
+    (g) => shops[g.shopId] && !shops[g.shopId]?.paymentQr?.url
+  );
+  const allLoaded = groups.every((g) => shops[g.shopId]);
+  const allReceipts = groups.every((g) => receipts[g.shopId]);
 
-      if (result.error) {
-        toast.error(result.error.message);
-      } else {
-        if (result.paymentIntent.status === "succeeded") {
-          order.paymnentInfo = {
-            id: result.paymentIntent.id,
-            status: result.paymentIntent.status,
-            type: "Credit Card",
-          };
-
-          await axios
-            .post(`${server}/order/create-order`, order, config)
-            .then((res) => {
-              setOpen(false);
-              navigate("/order/success");
-              toast.success("Order successful!");
-              localStorage.setItem("cartItems", JSON.stringify([]));
-              localStorage.setItem("latestOrder", JSON.stringify([]));
-              window.location.reload();
-            });
-        }
-      }
-    } catch (error) {
-      toast.error(error);
+  const handleReceipt = async (shopId, file) => {
+    try {
+      const dataUrl = await readFileAsDataURL(file, RECEIPT_TYPES);
+      setReceipts((prev) => ({ ...prev, [shopId]: dataUrl }));
+      setReceiptNames((prev) => ({ ...prev, [shopId]: file.name }));
+    } catch (err) {
+      toast.error(err.message);
     }
   };
 
-  const cashOnDeliveryHandler = async (e) => {
-    e.preventDefault();
+  const placeOrder = async (withReceipts) => {
+    if (!groups.length) return;
+    if (withReceipts && !allReceipts) {
+      toast.error("Please upload a receipt for every seller");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const { data } = await axios.post(
+        `${server}/order/create-order`,
+        {
+          cart: orderData.cart,
+          shippingAddress: orderData.shippingAddress,
+          couponCode: orderData.coupon?.name,
+        },
+        { withCredentials: true }
+      );
 
-    const config = {
-      headers: {
-        "Content-Type": "application/json",
-      },
-    };
+      let failedUploads = 0;
+      if (withReceipts) {
+        for (const order of data.orders) {
+          const proof = receipts[order.shopId];
+          if (!proof) continue;
+          try {
+            await axios.put(
+              `${server}/order/upload-payment-proof/${order._id}`,
+              { proof },
+              { withCredentials: true }
+            );
+          } catch {
+            failedUploads += 1;
+          }
+        }
+      }
 
-    order.paymentInfo = {
-      type: "Cash On Delivery",
-    };
-
-    await axios
-    .post(`${server}/order/create-order`, order, config)
-    .then((res) => {
-      setOpen(false);
-      navigate("/order/success");
-      toast.success("Order successful!");
       localStorage.setItem("cartItems", JSON.stringify([]));
       localStorage.setItem("latestOrder", JSON.stringify([]));
+      if (!withReceipts) {
+        toast.info("Order placed. Upload your receipt from My Orders after paying.");
+      } else if (failedUploads) {
+        toast.warn("Order placed, but a receipt failed to upload. Please upload it again from My Orders.");
+      } else {
+        toast.success("Order placed! The seller will verify your payment.");
+      }
+      navigate("/order/success");
       window.location.reload();
-    });
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Could not place the order");
+      setSubmitting(false);
+    }
   };
+
+  if (!groups.length) {
+    return (
+      <div className="w-full flex flex-col items-center py-16">
+        <p className="text-[18px]">Your cart is empty.</p>
+        <div
+          className={`${styles.button} text-white mt-4`}
+          onClick={() => navigate("/products")}
+        >
+          Browse products
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full flex flex-col items-center py-8">
-      <div className="w-[90%] 1000px:w-[70%] block 800px:flex">
+      <div className="w-[90%] 1000px:w-[70%] block 800px:flex gap-6">
         <div className="w-full 800px:w-[65%]">
-          <PaymentInfo
-            user={user}
-            open={open}
-            setOpen={setOpen}
-            onApprove={onApprove}
-            createOrder={createOrder}
-            paymentHandler={paymentHandler}
-            cashOnDeliveryHandler={cashOnDeliveryHandler}
-          />
-        </div>
-        <div className="w-full 800px:w-[35%] 800px:mt-0 mt-8">
-          <CartData orderData={orderData} />
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const PaymentInfo = ({
-  user,
-  open,
-  setOpen,
-  onApprove,
-  createOrder,
-  paymentHandler,
-  cashOnDeliveryHandler,
-}) => {
-  const [select, setSelect] = useState(1);
-
-  return (
-    <div className="w-full 800px:w-[95%] bg-[#fff] rounded-md p-5 pb-8">
-      {/* select buttons */}
-      <div>
-        <div className="flex w-full pb-5 border-b mb-2">
-          <div
-            className="w-[25px] h-[25px] rounded-full bg-transparent border-[3px] border-[#1d1a1ab4] relative flex items-center justify-center"
-            onClick={() => setSelect(1)}
-          >
-            {select === 1 ? (
-              <div className="w-[13px] h-[13px] bg-[#1d1a1acb] rounded-full" />
-            ) : null}
+          <div className="w-full bg-white rounded-md p-5 mb-4">
+            <h2 className="text-[20px] font-[600]">Pay by QR</h2>
+            <p className="text-[#00000099] pt-1">
+              {groups.length > 1
+                ? `Your cart has items from ${groups.length} sellers. Pay each seller separately using their QR code, then upload each receipt.`
+                : "Scan the seller's QR code with your banking or e-wallet app, pay the exact amount, then upload a screenshot of the receipt."}
+            </p>
           </div>
-          <h4 className="text-[18px] pl-2 font-[600] text-[#000000b1]">
-            Pay with Debit/credit card
-          </h4>
-        </div>
 
-        {/* pay with card */}
-        {select === 1 ? (
-          <div className="w-full flex border-b">
-            <form className="w-full" onSubmit={paymentHandler}>
-              <div className="w-full flex pb-3">
-                <div className="w-[50%]">
-                  <label className="block pb-2">Name On Card</label>
-                  <input
-                    required
-                    placeholder={user && user.name}
-                    className={`${styles.input} !w-[95%] text-[#444]`}
-                    value={user && user.name}
-                  />
+          {groups.map((g) => {
+            const shop = shops[g.shopId];
+            const qr = shop?.paymentQr?.url;
+            return (
+              <div key={g.shopId} className="w-full bg-white rounded-md p-5 mb-4">
+                <div className="flex justify-between items-center border-b pb-3">
+                  <h3 className="text-[18px] font-[600]">
+                    {shop?.name || g.items[0]?.shop?.name || "Seller"}
+                  </h3>
+                  <span className="text-[18px] font-[700] text-[#e94560]">
+                    RM{g.total.toFixed(2)}
+                  </span>
                 </div>
-                <div className="w-[50%]">
-                  <label className="block pb-2">Exp Date</label>
-                  <CardExpiryElement
-                    className={`${styles.input}`}
-                    options={{
-                      style: {
-                        base: {
-                          fontSize: "19px",
-                          lineHeight: 1.5,
-                          color: "#444",
-                        },
-                        empty: {
-                          color: "#3a120a",
-                          backgroundColor: "transparent",
-                          "::placeholder": {
-                            color: "#444",
-                          },
-                        },
-                      },
-                    }}
-                  />
-                </div>
-              </div>
 
-              <div className="w-full flex pb-3">
-                <div className="w-[50%]">
-                  <label className="block pb-2">Card Number</label>
-                  <CardNumberElement
-                    className={`${styles.input} !h-[35px] !w-[95%]`}
-                    options={{
-                      style: {
-                        base: {
-                          fontSize: "19px",
-                          lineHeight: 1.5,
-                          color: "#444",
-                        },
-                        empty: {
-                          color: "#3a120a",
-                          backgroundColor: "transparent",
-                          "::placeholder": {
-                            color: "#444",
-                          },
-                        },
-                      },
-                    }}
-                  />
-                </div>
-                <div className="w-[50%]">
-                  <label className="block pb-2">CVV</label>
-                  <CardCvcElement
-                    className={`${styles.input} !h-[35px]`}
-                    options={{
-                      style: {
-                        base: {
-                          fontSize: "19px",
-                          lineHeight: 1.5,
-                          color: "#444",
-                        },
-                        empty: {
-                          color: "#3a120a",
-                          backgroundColor: "transparent",
-                          "::placeholder": {
-                            color: "#444",
-                          },
-                        },
-                      },
-                    }}
-                  />
-                </div>
-              </div>
-              <input
-                type="submit"
-                value="Submit"
-                className={`${styles.button} !bg-[#f63b60] text-[#fff] h-[45px] rounded-[5px] cursor-pointer text-[18px] font-[600]`}
-              />
-            </form>
-          </div>
-        ) : null}
-      </div>
+                <ul className="py-3 text-[15px] text-[#000000b3]">
+                  {g.items.map((i) => (
+                    <li key={i._id} className="flex justify-between">
+                      <span>
+                        {i.name} × {i.qty}
+                      </span>
+                      <span>RM{(i.qty * i.discountPrice).toFixed(2)}</span>
+                    </li>
+                  ))}
+                  <li className="flex justify-between pt-1 text-[#00000080]">
+                    <span>Processing fee</span>
+                    <span>RM{g.fee.toFixed(2)}</span>
+                  </li>
+                  {g.discount > 0 && (
+                    <li className="flex justify-between text-[#03543f]">
+                      <span>Coupon</span>
+                      <span>-RM{g.discount.toFixed(2)}</span>
+                    </li>
+                  )}
+                </ul>
 
-      <br />
-      {/* paypal payment */}
-      <div>
-        <div className="flex w-full pb-5 border-b mb-2">
-          <div
-            className="w-[25px] h-[25px] rounded-full bg-transparent border-[3px] border-[#1d1a1ab4] relative flex items-center justify-center"
-            onClick={() => setSelect(2)}
-          >
-            {select === 2 ? (
-              <div className="w-[13px] h-[13px] bg-[#1d1a1acb] rounded-full" />
-            ) : null}
-          </div>
-          <h4 className="text-[18px] pl-2 font-[600] text-[#000000b1]">
-            Pay with Paypal
-          </h4>
-        </div>
-
-        {/* pay with payement */}
-        {select === 2 ? (
-          <div className="w-full flex border-b">
-            <div
-              className={`${styles.button} !bg-[#f63b60] text-white h-[45px] rounded-[5px] cursor-pointer text-[18px] font-[600]`}
-              onClick={() => setOpen(true)}
-            >
-              Pay Now
-            </div>
-            {open && (
-              <div className="w-full fixed top-0 left-0 bg-[#00000039] h-screen flex items-center justify-center z-[99999]">
-                <div className="w-full 800px:w-[40%] h-screen 800px:h-[80vh] bg-white rounded-[5px] shadow flex flex-col justify-center p-8 relative overflow-y-scroll">
-                  <div className="w-full flex justify-end p-3">
-                    <RxCross1
-                      size={30}
-                      className="cursor-pointer absolute top-3 right-3"
-                      onClick={() => setOpen(false)}
-                    />
+                {!shop ? (
+                  <p className="text-[#00000080]">Loading payment details...</p>
+                ) : !qr ? (
+                  <div className="p-3 rounded-md bg-[#fde8e8] text-[#c81e1e]">
+                    This seller hasn't set up QR payment yet, so these items
+                    can't be ordered right now. Remove them from your cart or
+                    message the seller.
                   </div>
-                    <PayPalScriptProvider
-                      options={{
-                        "client-id":
-                          "",
-                      }}
-                    >
-                      <PayPalButtons
-                        style={{ layout: "vertical" }}
-                        onApprove={onApprove}
-                        createOrder={createOrder}
-                      />
-                    </PayPalScriptProvider>
-                </div>
+                ) : (
+                  <div className="800px:flex gap-6 items-start">
+                    <div className="flex flex-col items-center">
+                      <a href={qr} target="_blank" rel="noreferrer" title="Open full size">
+                        <img
+                          src={qr}
+                          alt={`${shop.name} payment QR`}
+                          className="w-[220px] h-[220px] object-contain border rounded-md"
+                        />
+                      </a>
+                      <span className="text-[12px] text-[#00000066] pt-1">
+                        Tap to enlarge
+                      </span>
+                    </div>
+                    <div className="flex-1 pt-4 800px:pt-0">
+                      <p>
+                        Pay exactly <strong>RM{g.total.toFixed(2)}</strong>
+                      </p>
+                      {shop.paymentNote && (
+                        <p className="pt-2 text-[#000000b3] whitespace-pre-line">
+                          {shop.paymentNote}
+                        </p>
+                      )}
+                      <label className="block pt-4 font-[500]">
+                        Upload receipt{" "}
+                        <span className="text-[#00000066] font-[400] text-[13px]">
+                          (image or PDF, max {MAX_UPLOAD_MB} MB)
+                        </span>
+                      </label>
+                      <label className="mt-2 inline-block cursor-pointer px-4 py-2 border rounded-md hover:bg-[#f6f6f6]">
+                        {receipts[g.shopId] ? "Change file" : "Choose file"}
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          className="sr-only"
+                          onChange={(e) => {
+                            handleReceipt(g.shopId, e.target.files[0]);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {receipts[g.shopId] && (
+                        <div className="pt-2 text-[14px] text-[#03543f]">
+                          ✓ {receiptNames[g.shopId]}
+                          {receipts[g.shopId].startsWith("data:image/") && (
+                            <img
+                              src={receipts[g.shopId]}
+                              alt="Receipt preview"
+                              className="mt-2 max-h-[140px] border rounded-md"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        ) : null}
-      </div>
-
-      <br />
-      {/* cash on delivery */}
-      <div>
-        <div className="flex w-full pb-5 border-b mb-2">
-          <div
-            className="w-[25px] h-[25px] rounded-full bg-transparent border-[3px] border-[#1d1a1ab4] relative flex items-center justify-center"
-            onClick={() => setSelect(3)}
-          >
-            {select === 3 ? (
-              <div className="w-[13px] h-[13px] bg-[#1d1a1acb] rounded-full" />
-            ) : null}
-          </div>
-          <h4 className="text-[18px] pl-2 font-[600] text-[#000000b1]">
-            Cash on Delivery
-          </h4>
+            );
+          })}
         </div>
 
-        {/* cash on delivery */}
-        {select === 3 ? (
-          <div className="w-full flex">
-            <form className="w-full" onSubmit={cashOnDeliveryHandler}>
-              <input
-                type="submit"
-                value="Confirm"
-                className={`${styles.button} !bg-[#f63b60] text-[#fff] h-[45px] rounded-[5px] cursor-pointer text-[18px] font-[600]`}
-              />
-            </form>
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-};
+        <div className="w-full 800px:w-[35%] mt-8 800px:mt-0">
+          <div className="w-full bg-white rounded-md p-5 sticky top-4">
+            <div className="flex justify-between">
+              <h3 className="text-[16px] text-[#000000a4]">Sellers:</h3>
+              <h5 className="text-[16px] font-[600]">{groups.length}</h5>
+            </div>
+            <div className="flex justify-between pt-2 border-b pb-3">
+              <h3 className="text-[16px] text-[#000000a4]">Total to pay:</h3>
+              <h5 className="text-[18px] font-[700]">RM{grandTotal.toFixed(2)}</h5>
+            </div>
 
-const CartData = ({ orderData }) => {
-  const shipping = orderData?.shipping?.toFixed(2);
-  return (
-    <div className="w-full bg-[#fff] rounded-md p-5 pb-8">
-      <div className="flex justify-between">
-        <h3 className="text-[16px] font-[400] text-[#000000a4]">Subtotal:</h3>
-        <h5 className="text-[18px] font-[600]">RM{orderData?.subTotalPrice}</h5>
+            <button
+              disabled={submitting || !allLoaded || shopsMissingQr.length > 0 || !allReceipts}
+              onClick={() => placeOrder(true)}
+              className={`${styles.button} !w-full !rounded-[5px] mt-5 text-white disabled:opacity-50 disabled:cursor-not-allowed`}
+            >
+              {submitting ? "Placing order..." : "I've paid — place order"}
+            </button>
+            <button
+              disabled={submitting || !allLoaded || shopsMissingQr.length > 0}
+              onClick={() => placeOrder(false)}
+              className="w-full mt-2 text-[14px] text-[#00000099] underline disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Place order now, upload receipt later
+            </button>
+            <p className="pt-4 text-[13px] text-[#00000080]">
+              Your order is confirmed once the seller verifies your payment.
+              You can follow it in Profile → Orders.
+            </p>
+          </div>
+        </div>
       </div>
-      <br />
-      <div className="flex justify-between">
-        <h3 className="text-[16px] font-[400] text-[#000000a4]">Processing Fee:</h3>
-        <h5 className="text-[18px] font-[600]">RM{shipping}</h5>
-      </div>
-      <br />
-      <div className="flex justify-between border-b pb-3">
-        <h3 className="text-[16px] font-[400] text-[#000000a4]">Discount:</h3>
-        <h5 className="text-[18px] font-[600]">{orderData?.discountPrice? "RM" + orderData.discountPrice : "-"}</h5>
-      </div>
-      <h5 className="text-[18px] font-[600] text-end pt-3">
-        RM{orderData?.totalPrice}
-      </h5>
-      <br />
     </div>
   );
 };

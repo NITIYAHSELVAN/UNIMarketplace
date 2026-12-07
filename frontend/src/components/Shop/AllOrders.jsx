@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import Loader from "../Layout/Loader";
 import { getAllOrdersOfShop } from "../../redux/actions/order";
 import { AiOutlineArrowRight } from "react-icons/ai";
+import { paymentStatusText } from "../Payment/paymentUtils";
 
 const AllOrders = () => {
   const { orders, isLoading } = useSelector((state) => state.order);
@@ -15,7 +16,7 @@ const AllOrders = () => {
 
   useEffect(() => {
     dispatch(getAllOrdersOfShop(seller._id));
-  }, [dispatch]);
+  }, [dispatch, seller._id]);
 
   const columns = [
     { field: "id", headerName: "Order ID", minWidth: 150, flex: 0.7 },
@@ -27,6 +28,17 @@ const AllOrders = () => {
       flex: 0.7,
       cellClassName: (params) => {
         return params.getValue(params.id, "status") === "Delivered"
+          ? "greenColor"
+          : "redColor";
+      },
+    },
+    {
+      field: "payment",
+      headerName: "Payment",
+      minWidth: 180,
+      flex: 0.9,
+      cellClassName: (params) => {
+        return params.getValue(params.id, "payment") === "Paid"
           ? "greenColor"
           : "redColor";
       },
@@ -77,6 +89,7 @@ const AllOrders = () => {
         itemsQty: item.cart.length,
         total: "RM " + item.totalPrice,
         status: item.status,
+        payment: paymentStatusText(item.paymentInfo?.status, { seller: true }),
       });
     });
 

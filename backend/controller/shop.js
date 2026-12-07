@@ -185,7 +185,10 @@ router.get(
   "/get-shop-info/:id",
   catchAsyncErrors(async (req, res, next) => {
     try {
-      const shop = await Shop.findById(req.params.id);
+      // public profile: leave out payout details and balances
+      const shop = await Shop.findById(req.params.id).select(
+        "-withdrawMethod -availableBalance -transections -resetPasswordToken -resetPasswordTime"
+      );
       res.status(201).json({
         success: true,
         shop,
@@ -232,6 +235,51 @@ router.put(
 );
 
 // update seller info
+// set / replace the shop's payment QR code and payment note
+router.put(
+  "/update-payment-qr",
+  isSeller,
+  catchAsyncErrors(async (req, res, next) => {
+    try {
+      const { qrImage, paymentNote } = req.body;
+      const shop = await Shop.findById(req.seller._id);
+
+      if (qrImage) {
+        if (typeof qrImage !== "string" || !/^data:image\/[\w.+-]+;base64,/.test(qrImage)) {
+          return next(new ErrorHandler("Please upload the QR code as an image", 400));
+        }
+        const uploaded = await cloudinary.v2.uploader.upload(qrImage, {
+          folder: "payment-qr",
+        });
+        const old = shop.paymentQr && shop.paymentQr.public_id;
+        shop.paymentQr = {
+          public_id: uploaded.public_id,
+          url: uploaded.secure_url,
+        };
+        if (old) {
+          cloudinary.v2.uploader.destroy(old).catch(() => {});
+        }
+      }
+      if (typeof paymentNote === "string") {
+        shop.paymentNote = paymentNote.trim().slice(0, 300);
+      }
+      if (!shop.paymentQr || !shop.paymentQr.url) {
+        return next(new ErrorHandler("Please upload your payment QR code", 400));
+      }
+
+      await shop.save();
+
+      res.status(200).json({
+        success: true,
+        seller: shop,
+        message: "Payment QR saved",
+      });
+    } catch (error) {
+      return next(new ErrorHandler(error.message, 500));
+    }
+  })
+);
+
 router.put(
   "/update-seller-info",
   isSeller,

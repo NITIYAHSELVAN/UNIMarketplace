@@ -23,6 +23,7 @@ import { useEffect } from "react";
 import { toast } from "react-toastify";
 import axios from "axios";
 import { getAllOrdersOfUser } from "../../redux/actions/order";
+import { paymentStatusText } from "../Payment/paymentUtils";
 
 const ProfileContent = ({ active }) => {
   const { user, error, successMessage } = useSelector((state) => state.user);
@@ -224,6 +225,17 @@ const AllOrders = () => {
       },
     },
     {
+      field: "payment",
+      headerName: "Payment",
+      minWidth: 180,
+      flex: 0.9,
+      cellClassName: (params) => {
+        return params.getValue(params.id, "payment") === "Paid"
+          ? "greenColor"
+          : "redColor";
+      },
+    },
+    {
       field: "itemsQty",
       headerName: "Items Qty",
       type: "number",
@@ -269,6 +281,7 @@ const AllOrders = () => {
         itemsQty: item.cart.length,
         total: "RM " + item.totalPrice,
         status: item.status,
+        payment: paymentStatusText(item.paymentInfo?.status),
       });
     });
 

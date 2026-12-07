@@ -316,8 +316,9 @@ const Faq = () => {
           {activeTab === 7 && (
             <div className="mt-4">
               <p className="text-base text-gray-500">
-                We accept visa,mastercard,paypal payment method also we have
-                cash on delivery system.
+                You pay each seller directly by scanning their QR code
+                (DuitNow, e-wallet or bank app) and uploading your receipt. The
+                seller confirms the payment before preparing your order.
               </p>
             </div>
           )}

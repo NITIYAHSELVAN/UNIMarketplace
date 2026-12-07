@@ -46,6 +46,13 @@ const Checkout = () => {
       discountPrice,
       shippingAddress,
       user,
+      coupon: couponCodeData
+        ? {
+            name: couponCodeData.name,
+            shopId: couponCodeData.shopId,
+            value: couponCodeData.value,
+          }
+        : null,
     }
 
     // update local storage with the updated orders array

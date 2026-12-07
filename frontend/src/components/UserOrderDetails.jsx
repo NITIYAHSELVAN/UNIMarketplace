@@ -9,6 +9,13 @@ import { RxCross1 } from "react-icons/rx";
 import { AiFillStar, AiOutlineStar } from "react-icons/ai";
 import axios from "axios";
 import { toast } from "react-toastify";
+import {
+  PaymentBadge,
+  ReceiptPreview,
+  readFileAsDataURL,
+  RECEIPT_TYPES,
+  MAX_UPLOAD_MB,
+} from "./Payment/paymentUtils";
 
 const UserOrderDetails = () => {
   const { orders } = useSelector((state) => state.order);
@@ -18,6 +25,8 @@ const UserOrderDetails = () => {
   const [comment, setComment] = useState("");
   const [selectedItem, setSelectedItem] = useState(null);
   const [rating, setRating] = useState(1);
+  const [shop, setShop] = useState(null);
+  const [uploading, setUploading] = useState(false);
 
   const { id } = useParams();
 
@@ -26,6 +35,37 @@ const UserOrderDetails = () => {
   }, [dispatch,user._id]);
 
   const data = orders && orders.find((item) => item._id === id);
+  const payment = data?.paymentInfo || {};
+  const canUploadReceipt =
+    payment.type === "QR" &&
+    ["Awaiting Payment", "Rejected", "Pending Verification"].includes(payment.status);
+  const orderShopId = data?.shopId || data?.cart?.[0]?.shopId;
+
+  useEffect(() => {
+    if (!orderShopId || !canUploadReceipt) return;
+    axios
+      .get(`${server}/shop/get-shop-info/${orderShopId}`)
+      .then((res) => setShop(res.data.shop))
+      .catch(() => setShop(null));
+  }, [orderShopId, canUploadReceipt]);
+
+  const uploadReceipt = async (file) => {
+    setUploading(true);
+    try {
+      const proof = await readFileAsDataURL(file, RECEIPT_TYPES);
+      const res = await axios.put(
+        `${server}/order/upload-payment-proof/${id}`,
+        { proof },
+        { withCredentials: true }
+      );
+      toast.success(res.data.message);
+      dispatch(getAllOrdersOfUser(user._id));
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message);
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const reviewHandler = async (e) => {
     await axios
@@ -55,7 +95,7 @@ const UserOrderDetails = () => {
   const refundHandler = async () => {
     await axios.put(`${server}/order/order-refund/${id}`,{
       status: "Processing refund"
-    }).then((res) => {
+    }, { withCredentials: true }).then((res) => {
        toast.success(res.data.message);
     dispatch(getAllOrdersOfUser(user._id));
     }).catch((error) => {
@@ -217,11 +257,71 @@ const UserOrderDetails = () => {
           <h4 className=" text-[20px]">{data?.user?.phoneNumber}</h4>
         </div>
         <div className="w-full 800px:w-[40%]">
-          <h4 className="pt-3 text-[20px]">Payment Info:</h4>
-          <h4>
-            Status:{" "}
-            {data?.paymentInfo?.status ? data?.paymentInfo?.status : "Not Paid"}
-          </h4>
+          <h4 className="pt-3 text-[20px] font-[600]">Payment:</h4>
+          <div className="pt-2">
+            <PaymentBadge status={payment.status} />
+          </div>
+          {payment.status === "Rejected" && (
+            <p className="pt-2 text-[#c81e1e]">
+              The seller rejected your receipt: "{payment.rejectReason}".
+              Please check and upload a new one.
+            </p>
+          )}
+          {payment.status === "Pending Verification" && (
+            <p className="pt-2 text-[#00000099]">
+              The seller is checking your payment.
+            </p>
+          )}
+          {payment.proof?.url && (
+            <div className="pt-3">
+              <p className="text-[#00000099] pb-1">Your receipt:</p>
+              <ReceiptPreview url={payment.proof.url} className="max-h-[200px]" />
+            </div>
+          )}
+          {canUploadReceipt && (
+            <div className="pt-4">
+              {payment.status !== "Pending Verification" && shop?.paymentQr?.url && (
+                <div className="pb-3">
+                  <p className="pb-2">
+                    Scan to pay <strong>RM{data?.totalPrice}</strong>
+                    {shop?.name ? ` to ${shop.name}` : ""}:
+                  </p>
+                  <a href={shop.paymentQr.url} target="_blank" rel="noreferrer">
+                    <img
+                      src={shop.paymentQr.url}
+                      alt="Seller payment QR"
+                      className="w-[200px] h-[200px] object-contain border rounded-md"
+                    />
+                  </a>
+                  {shop.paymentNote && (
+                    <p className="pt-2 text-[#000000b3] whitespace-pre-line">
+                      {shop.paymentNote}
+                    </p>
+                  )}
+                </div>
+              )}
+              <label className="inline-block cursor-pointer px-4 py-2 border rounded-md hover:bg-[#f6f6f6]">
+                {uploading
+                  ? "Uploading..."
+                  : payment.proof?.url
+                  ? "Replace receipt"
+                  : "Upload receipt"}
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  className="sr-only"
+                  disabled={uploading}
+                  onChange={(e) => {
+                    if (e.target.files[0]) uploadReceipt(e.target.files[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              <span className="block pt-1 text-[12px] text-[#00000066]">
+                Image or PDF, max {MAX_UPLOAD_MB} MB
+              </span>
+            </div>
+          )}
           <br />
            {
             data?.status === "Delivered" && (
