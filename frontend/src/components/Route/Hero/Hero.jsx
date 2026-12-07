@@ -1,8 +1,6 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import styles from "../../../styles/styles";
-import { bold } from "@cloudinary/url-gen/qualifiers/fontWeight";
-import { text } from "@cloudinary/url-gen/qualifiers/source";
 
 const Hero = () => {
   return (

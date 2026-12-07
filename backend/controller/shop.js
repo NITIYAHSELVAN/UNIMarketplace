@@ -8,6 +8,7 @@ const { isAuthenticated, isSeller } = require("../middleware/auth");
 const cloudinary = require("cloudinary");
 const catchAsyncErrors = require("../middleware/catchAsyncErrors");
 const ErrorHandler = require("../utils/ErrorHandler");
+const { clientUrl, cookieOptions } = require("../utils/config");
 const sendShopToken = require("../utils/shopToken");
 
 // create shop
@@ -39,7 +40,7 @@ router.post("/create-shop", catchAsyncErrors(async (req, res, next) => {
 
     const activationToken = createActivationToken(seller);
 
-    const activationUrl = `http://localhost:3000/seller/activation/${activationToken}`;
+    const activationUrl = `${clientUrl()}/seller/activation/${activationToken}`;
 
     try {
       await sendMail({
@@ -166,12 +167,9 @@ router.get(
   "/logout",
   catchAsyncErrors(async (req, res, next) => {
     try {
-      res.cookie("seller_token", null, {
+      res.cookie("seller_token", null, cookieOptions({
         expires: new Date(Date.now()),
-        httpOnly: true,
-        sameSite: "none",
-        secure: true,
-      });
+      }));
       res.status(201).json({
         success: true,
         message: "Log out successful!",

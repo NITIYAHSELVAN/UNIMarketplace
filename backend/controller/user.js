@@ -3,6 +3,7 @@ const User = require("../model/user");
 const router = express.Router();
 const cloudinary = require("cloudinary");
 const ErrorHandler = require("../utils/ErrorHandler");
+const { clientUrl, cookieOptions } = require("../utils/config");
 const catchAsyncErrors = require("../middleware/catchAsyncErrors");
 const jwt = require("jsonwebtoken");
 const sendMail = require("../utils/sendMail");
@@ -43,7 +44,7 @@ router.post("/create-user", async (req, res, next) => {
 
     const activationToken = createActivationToken(user);
 
-    const activationUrl = `http://localhost:3000/activation/${activationToken}`;
+    const activationUrl = `${clientUrl()}/activation/${activationToken}`;
 
     try {
       await sendMail({
@@ -165,12 +166,9 @@ router.get(
   "/logout",
   catchAsyncErrors(async (req, res, next) => {
     try {
-      res.cookie("token", null, {
+      res.cookie("token", null, cookieOptions({
         expires: new Date(Date.now()),
-        httpOnly: true,
-        sameSite: "none",
-        secure: true,
-      });
+      }));
       res.status(201).json({
         success: true,
         message: "Log out successful!",

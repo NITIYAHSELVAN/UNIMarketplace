@@ -6,25 +6,30 @@ const bodyParser = require("body-parser");
 const cors = require("cors");
 const path =require("path");
 
-app.use(cors({
-  origin: ['http://localhost:3000',],
-  credentials: true
-}));
-
-app.use(express.json());
-app.use(cookieParser());
-app.use("/test", (req, res) => {
-  res.send("Hello world!");
-});
-
-app.use(bodyParser.urlencoded({ extended: true, limit: "50mb" }));
-
 // config
 if (process.env.NODE_ENV !== "PRODUCTION") {
   require("dotenv").config({
     path: "config/.env",
   });
 }
+
+const { clientUrls } = require("./utils/config");
+
+app.set("trust proxy", 1); // running behind Nginx on the VM
+
+app.use(cors({
+  origin: clientUrls(),
+  credentials: true
+}));
+
+// images are sent as base64 inside JSON, so allow large bodies
+app.use(express.json({ limit: "50mb" }));
+app.use(cookieParser());
+app.use("/test", (req, res) => {
+  res.send("Hello world!");
+});
+
+app.use(bodyParser.urlencoded({ extended: true, limit: "50mb" }));
 
 // import routes
 const user = require("./controller/user");
